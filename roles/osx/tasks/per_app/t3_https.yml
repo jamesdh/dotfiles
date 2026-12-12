@@ -1,0 +1,180 @@
+# Refuse to silently forward a different process if T3 has moved off 3773.
+- name: Wait for the T3 service to publish its runtime
+  slurp:
+    src: "{{ home_dir }}/.t3/userdata/server-runtime.json"
+  register: t3_runtime
+  until: t3_runtime is succeeded
+  retries: 15
+  delay: 2
+  when: not ansible_check_mode
+
+- name: Check the T3 service endpoint before configuring HTTPS
+  assert:
+    that:
+      - runtime.serviceManaged
+      - runtime.origin == 'http://127.0.0.1:3773'
+    fail_msg: "Expected the T3 background service at 127.0.0.1:3773. Check t3 status before configuring t3.test."
+  vars:
+    runtime: "{{ t3_runtime.content | b64decode | from_json }}"
+  when: not ansible_check_mode
+
+# The regular apps run installs this from Brewfile.nonpriority. A filtered
+# run bypasses the bundle, so it must be able to install Caddy on its own.
+- name: Ensure Caddy is installed for T3
+  community.general.homebrew:
+    name: caddy
+    state: present
+    path: /opt/homebrew/bin
+  register: t3_caddy_formula
+
+# Binding a specific loopback address on port 443 can require root on macOS.
+# Use a private LaunchDaemon, never a root service pointing into Homebrew or
+# the checkout. Only the public root certificate goes into the System keychain.
+- name: Configure local HTTPS for T3 Code
+  become: true
+  vars:
+    t3_proxy: /private/var/db/com.jamesdh.t3-caddy
+    t3_plist: /Library/LaunchDaemons/com.jamesdh.t3-caddy.plist
+    t3_job: system/com.jamesdh.t3-caddy
+    t3_root_cert: "{{ t3_proxy }}/caddy-data/caddy/pki/authorities/local/root.crt"
+  block:
+    - name: Check whether launchd has the T3 proxy loaded
+      command: /bin/launchctl print {{ t3_job }}
+      check_mode: no
+      changed_when: false
+      failed_when: false
+      register: t3_proxy_loaded
+
+    - name: Check for an existing HTTPS listener before installing a new proxy
+      command: /usr/sbin/lsof -nP -iTCP:443 -sTCP:LISTEN -Fp
+      register: t3_https_listeners
+      check_mode: no
+      changed_when: false
+      failed_when: t3_https_listeners.rc != 1 or t3_https_listeners.stdout != ''
+      when: t3_proxy_loaded.rc != 0
+
+    - name: Resolve t3.test on this Mac only
+      lineinfile:
+        path: /etc/hosts
+        regexp: '^\s*127\.0\.0\.1\s+t3\.test\s*$'
+        line: "127.0.0.1 t3.test"
+
+    - name: Keep Caddy and its machine-specific signing keys private
+      file:
+        path: "{{ t3_proxy }}"
+        state: directory
+        owner: root
+        group: wheel
+        mode: "0700"
+      register: t3_proxy_dir
+
+    - name: Install a root-owned copy of the Homebrew Caddy executable
+      copy:
+        src: /opt/homebrew/opt/caddy/bin/caddy
+        dest: "{{ t3_proxy }}/caddy"
+        owner: root
+        group: wheel
+        mode: "0700"
+      register: t3_proxy_bin
+      when: not ansible_check_mode or not (t3_caddy_formula.changed or t3_proxy_dir.changed)
+
+    - name: Install the dedicated T3 Caddyfile
+      copy:
+        src: t3.Caddyfile
+        dest: "{{ t3_proxy }}/Caddyfile"
+        owner: root
+        group: wheel
+        mode: "0600"
+        validate: "{{ t3_proxy }}/caddy adapt --adapter caddyfile --config %s"
+      register: t3_proxy_config
+      when: not ansible_check_mode or not t3_proxy_dir.changed
+
+    - name: Install the T3 HTTPS LaunchDaemon
+      template:
+        src: com.jamesdh.t3-caddy.plist.j2
+        dest: "{{ t3_plist }}"
+        owner: root
+        group: wheel
+        mode: "0644"
+        validate: /usr/bin/plutil -lint %s
+      register: t3_proxy_plist
+
+    - name: Start and verify the T3 proxy
+      when: not ansible_check_mode
+      block:
+        - name: Unload the previous T3 proxy after changes
+          command: /bin/launchctl bootout {{ t3_job }}
+          register: t3_proxy_unloaded
+          when:
+            - t3_proxy_loaded.rc == 0
+            - t3_proxy_bin.changed or t3_proxy_config.changed or t3_proxy_plist.changed
+
+        - name: Start the T3 proxy if new, changed or unloaded
+          command: /bin/launchctl bootstrap system {{ t3_plist }}
+          when: t3_proxy_loaded.rc != 0 or t3_proxy_unloaded is changed
+
+        # Verify the live chain against this daemon's CA before updating trust.
+        # The public root certificate stays in the daemon's private directory.
+        - name: Check the t3.test certificate against Caddy's own root
+          command: >-
+            /usr/bin/curl -q --noproxy '*' --resolve t3.test:443:127.0.0.1
+            --cacert {{ t3_root_cert }} --silent --show-error --max-time 5
+            --output /dev/null https://t3.test/
+          register: t3_chain
+          changed_when: false
+          until: t3_chain.rc == 0
+          retries: 10
+          delay: 2
+
+        # Chromium ignores macOS trust entries scoped with -s. Apply the SSL
+        # policy once per CA, even when Safari accepts the old hostname rule.
+        - name: Identify this Mac's T3 CA
+          stat:
+            path: "{{ t3_root_cert }}"
+            checksum_algorithm: sha256
+          register: t3_ca
+
+        - name: Check for the SSL trust policy migration for this root
+          stat:
+            path: "{{ t3_proxy }}/ssl-trusted-{{ t3_ca.stat.checksum }}"
+          register: t3_trust_marker
+
+        - name: Check the desktop user's existing Keychain trust
+          become: false
+          environment:
+            CURL_SSL_BACKEND: SecureTransport
+          command: >-
+            /usr/bin/curl -q --noproxy '*' --resolve t3.test:443:127.0.0.1
+            --silent --show-error --max-time 5 --output /dev/null https://t3.test/
+          register: t3_tls
+          changed_when: false
+          failed_when: t3_tls.rc not in [0, 60]
+          when: t3_trust_marker.stat.exists
+
+        - name: Trust the dedicated local Caddy CA for SSL on this Mac
+          command: >-
+            /usr/bin/security add-trusted-cert -d -r trustRoot -p ssl
+            -k /Library/Keychains/System.keychain {{ t3_root_cert }}
+          when: not t3_trust_marker.stat.exists or t3_tls.rc == 60
+
+        - name: Verify Keychain trust and T3 availability as the desktop user
+          become: false
+          environment:
+            CURL_SSL_BACKEND: SecureTransport
+          command: >-
+            /usr/bin/curl -q --noproxy '*' --silent --show-error --fail
+            --max-time 5 --output /dev/null https://t3.test/
+          register: t3_https
+          changed_when: false
+          until: t3_https.rc == 0
+          retries: 5
+          delay: 2
+
+        - name: Record the verified SSL policy for this CA
+          copy:
+            content: "{{ t3_ca.stat.checksum }}\n"
+            dest: "{{ t3_proxy }}/ssl-trusted-{{ t3_ca.stat.checksum }}"
+            owner: root
+            group: wheel
+            mode: "0600"
+          when: not t3_trust_marker.stat.exists

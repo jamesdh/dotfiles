@@ -5,9 +5,9 @@
 # interactive step: `t3 pair` to authorize a browser, and `t3 up` to choose
 # remote access (T3 Connect or LAN).
 #
-# Only one server may own ~/.t3, so once the service runs the desktop app refuses
-# to open on this home. For the same reason the install waits until the desktop
-# app is closed.
+# Only one server may own ~/.t3. Once installed, let the service own it
+# and run the desktop app as a client. Pair the desktop with the running
+# service once using `t3 pair`. Never store pairing tokens in dotfiles.
 #
 # The launcher only exists after the desktop app has been opened once, so a
 # fresh machine skips this until then. Updates are left to `t3 update`: we only
@@ -37,6 +37,7 @@
 
 - name: Install the T3 Code background service
   command: "{{ home_dir }}/.t3/bin/t3 service install"
+  register: t3_install
   when:
     - t3_cli.stat.exists
     - not (t3_status.stdout | from_json).service.installed
@@ -49,3 +50,37 @@
     - t3_cli.stat.exists
     - not (t3_status.stdout | from_json).service.installed
     - t3_desktop.rc == 0
+
+- name: Configure clients for the installed T3 Code service
+  when:
+    - t3_cli.stat.exists
+    - (t3_status.stdout | from_json).service.installed or t3_install is changed
+  vars:
+    t3_desktop_path: "{{ home_dir }}/.t3/userdata/desktop-settings.json"
+  block:
+    - name: Check for existing T3 desktop preferences
+      stat:
+        path: "{{ t3_desktop_path }}"
+      register: t3_desktop_file
+
+    - name: Read existing T3 desktop preferences
+      slurp:
+        src: "{{ t3_desktop_path }}"
+      register: t3_desktop_raw
+      when: t3_desktop_file.stat.exists
+      no_log: true
+
+    - name: Disable the desktop app's embedded T3 server
+      vars:
+        t3_preferences: >-
+          {{ (t3_desktop_raw.content | b64decode | from_json)
+             if t3_desktop_file.stat.exists else {} }}
+      copy:
+        dest: "{{ t3_desktop_path }}"
+        content: "{{ t3_preferences | combine({'localEnvironmentEnabled': false}) | to_nice_json(indent=2) }}\n"
+        mode: "0600"
+      diff: false
+      when: t3_preferences.get('localEnvironmentEnabled', true) is not sameas false
+
+    # Keep pairing manual and leave T3 running when updating the proxy.
+    - import_tasks: t3_https.yml

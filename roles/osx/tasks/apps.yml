@@ -65,6 +65,8 @@
 - import_tasks: per_app/ngrok.yml
 
 - import_tasks: per_app/t3_code.yml
+  tags:
+    - t3
 
 - import_tasks: per_app/brew_upgrade.yml
   tags:
