@@ -81,6 +81,3 @@
         mode: "0600"
       diff: false
       when: t3_preferences.get('localEnvironmentEnabled', true) is not sameas false
-
-    # Keep pairing manual and leave T3 running when updating the proxy.
-    - import_tasks: t3_https.yml
