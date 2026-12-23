@@ -424,3 +424,33 @@ passepartout:
   - { title: "SurfShark VPN Atlanta", file: "us-atl.conf" }
   - { title: "SurfShark VPN Miami", file: "us-mia.conf" }
   - { title: "SurfShark VPN San Francisco", file: "us-sfo.conf" }
+
+# Safari "Add to Dock" web apps created via `make install.dockapps`.
+# Each entry takes `name` and `url`, plus an optional `profiles` list
+# (defaults to all non-ci profiles). Existing ~/Applications/<name>.app
+# bundles are skipped.
+dockapps:
+  - name: "Google Maps"
+    url: "https://www.google.com/maps"
+  - name: "My Hours"
+    url: "https://app.myhours.com/"
+  - name: "T3 Code (AI Review)"
+    url: "https://app.t3.codes/"
+  - name: "T3 Code (Conlingo)"
+    url: "https://app.t3.codes/"
+  - name: "T3 Code (Dotfiles)"
+    url: "https://app.t3.codes/"
+  - name: "T3 Code (Growlrrr)"
+    url: "https://app.t3.codes/"
+  - name: "T3 Code (Listenly)"
+    url: "https://app.t3.codes/"
+  - name: "T3 Code (Proximal)"
+    url: "https://app.t3.codes/"
+  - name: "T3 Code (Sideband)"
+    url: "https://app.t3.codes/"
+  - name: "T3 Code (Spaceballs)"
+    url: "https://app.t3.codes/"
+  - name: "WhatsApp Web"
+    url: "https://web.whatsapp.com/"
+  - name: "X"
+    url: "https://x.com/"

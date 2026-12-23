@@ -60,7 +60,7 @@ venv/.requirements.stamp: requirements.txt
 
 install: ## Install everything (except UI-automation steps and settings exports)
 install: sudo.prime venv/.requirements.stamp
-	@source venv/bin/activate && ansible-playbook --skip-tags=cliclick,export,permissions --diff ansible.yml ;\
+	@source venv/bin/activate && ansible-playbook --skip-tags=cliclick,dockapps,export,permissions --diff ansible.yml ;\
 
 install.homelab: ## Install Homelab on remote PC
 install.homelab:
@@ -68,16 +68,20 @@ install.homelab:
 
 install.priority: ## Install the minimal, highest priority items
 install.priority: sudo.prime venv/.requirements.stamp
-	@source venv/bin/activate && ansible-playbook --tags=priority --skip-tags=cliclick,export,permissions --diff ansible.yml ;\
+	@source venv/bin/activate && ansible-playbook --tags=priority --skip-tags=cliclick,dockapps,export,permissions --diff ansible.yml ;\
 	launchctl reboot logout
 
 install.nonpriority: ## Install remaining, lower priority items
 install.nonpriority: sudo.prime venv/.requirements.stamp
-	@source venv/bin/activate && ansible-playbook --skip-tags=priority,cliclick,export,permissions --diff ansible.yml ;\
+	@source venv/bin/activate && ansible-playbook --skip-tags=priority,cliclick,dockapps,export,permissions --diff ansible.yml ;\
 
 install.cliclick: ## Run the cliclick UI-automation app setup steps (excluded from all other install targets)
 install.cliclick: sudo.prime venv/.requirements.stamp
 	@source venv/bin/activate && ansible-playbook --tags=cliclick --diff ansible.yml ;\
+
+install.dockapps: ## Create Safari Dock web apps (UI automation; excluded from other install targets)
+install.dockapps: venv/.requirements.stamp
+	@source venv/bin/activate && ansible-playbook --tags=dockapps --diff ansible.yml ;\
 
 install.permissions: ## Walk through granting apps their macOS permissions (interactive; excluded from other targets)
 install.permissions: venv/.requirements.stamp
@@ -95,7 +99,7 @@ install.filtered: list.tags sudo.prime venv/.requirements.stamp
 
 compare: ## Diff checks the ansible playbooks against the current environment
 compare: sudo.prime venv/.requirements.stamp
-	@ansible-playbook --check --diff --skip-tags=cliclick,export,permissions ansible.yml
+	@ansible-playbook --check --diff --skip-tags=cliclick,dockapps,export,permissions ansible.yml
 
 compare.filtered: ## Diff checks the specified playbook tags against the current environment
 compare.filtered: list.tags sudo.prime venv/.requirements.stamp

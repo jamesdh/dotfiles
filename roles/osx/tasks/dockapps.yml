@@ -1,0 +1,26 @@
+# Create Safari "Add to Dock" web apps in ~/Applications/ via macOS UI automation.
+# Hand-built LSTemplateApplication bundles fail to launch because macOS validates
+# each web app's hash against a SIP-protected Data Vault
+# (~/Library/Application Support/com.apple.LaunchServicesTemplateApp.dv) that only
+# Apple-entitled processes like Safari can write to. Driving Safari's native
+# "File -> Add to Dock..." registers the bundle properly without hardcoded
+# coordinates, then launches each new app once to close Ghostery's onboarding
+# window and accept any Safari "Always Allow" extension sheets.
+#
+# Run explicitly with `make install.dockapps` (excluded from unattended `make install`
+# because it activates Safari and needs Accessibility + Automation grants on the
+# hosting terminal).
+- name: Create missing Safari Dock web apps
+  ansible.builtin.command:
+    argv:
+      - /usr/bin/swift
+      - "{{ role_path }}/files/create-safari-dockapp.swift"
+      - "{{ item.name }}"
+      - "{{ item.url }}"
+    creates: "{{ home_dir }}/Applications/{{ item.name }}.app"
+  loop: "{{ dockapps }}"
+  loop_control:
+    label: "{{ item.name }}"
+  when:
+    - machine_profile != 'ci'
+    - item.profiles is not defined or machine_profile in item.profiles

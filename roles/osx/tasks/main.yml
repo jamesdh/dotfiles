@@ -19,6 +19,11 @@
   tags:
     - apps
 
+- name: Create Safari Dock web apps
+  import_tasks: dockapps.yml
+  tags:
+    - dockapps
+
 - name: Install fonts
   import_tasks: fonts.yml
   tags: 
