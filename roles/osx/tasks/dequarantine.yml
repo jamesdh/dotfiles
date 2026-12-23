@@ -16,16 +16,21 @@
   register: dequarantine
   changed_when: '"dequarantined:" in dequarantine.stdout'
 
-# Casks that ship CLI binaries (ngrok, …) get the same quarantine treatment, and a
-# quarantined binary exec'd by ansible fails with EACCES. Binary artifact paths are
-# relative to the Caskroom stage, so resolve through the /opt/homebrew/bin symlink.
+# Casks that ship CLI binaries (ngrok, t3-code-cli, …) get the same quarantine treatment,
+# and a quarantined binary exec'd by ansible fails with EACCES. Homebrew 6 reports absolute
+# paths in .target (e.g. /opt/homebrew/bin/t3), while older entries may be basenames; resolve
+# through the symlink into the Caskroom stage before stripping quarantine.
 - name: Strip quarantine xattr from Homebrew cask binaries
   shell: |
     set -o pipefail
     brew info --cask --json=v2 --installed |
       jq -r '.casks[].artifacts[] | select(.binary) | (.target // (.binary[0] | split("/") | last))' |
       while IFS= read -r bin; do
-        tgt="$(readlink -f "/opt/homebrew/bin/$bin" 2>/dev/null)" || continue
+        case "$bin" in
+          /*) link="$bin" ;;
+          *)  link="/opt/homebrew/bin/$bin" ;;
+        esac
+        tgt="$(readlink -f "$link" 2>/dev/null)" || continue
         if [ -f "$tgt" ] && xattr -p com.apple.quarantine "$tgt" >/dev/null 2>&1; then
           xattr -d com.apple.quarantine "$tgt"
           echo "dequarantined: $tgt"

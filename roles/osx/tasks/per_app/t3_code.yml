@@ -1,31 +1,27 @@
-# T3 Code ships its own background service: `t3 service install` downloads a
+# T3 Code CLI (cask "t3-code-cli" -> /opt/homebrew/bin/t3) ships the server and
+# background service without the desktop app: `t3 service install` downloads a
 # pinned runtime and writes a user LaunchAgent (com.t3tools.t3code.service,
-# RunAtLoad + KeepAlive), so the server starts at login without the desktop app.
+# RunAtLoad + KeepAlive), so the server starts automatically at login.
 # Installing it needs no sign-in. What stays manual, because each is a one-time
-# interactive step: `t3 pair` to authorize a browser, and `t3 up` to choose
-# remote access (T3 Connect or LAN).
+# interactive step: `t3 pair` to authorize a browser/web app, and `t3 up` (or
+# `t3 connect`) to enable T3 Connect / LAN access.
 #
-# Only one server may own ~/.t3. Once installed, let the service own it
-# and run the desktop app as a client. Pair the desktop with the running
-# service once using `t3 pair`. Never store pairing tokens in dotfiles.
-#
-# The launcher only exists after the desktop app has been opened once, so a
-# fresh machine skips this until then. Updates are left to `t3 update`: we only
-# install when the service is missing, because re-running the install from a
-# newer CLI restarts the service and stops running agent turns.
+# Updates are left to `t3 update`: we only install when the service is missing,
+# because re-running the install from a newer CLI restarts the service and stops
+# running agent turns.
 - name: Check for the t3 CLI
   stat:
-    path: "{{ home_dir }}/.t3/bin/t3"
+    path: /opt/homebrew/bin/t3
   register: t3_cli
 
 - name: Check T3 Code service status
-  command: "{{ home_dir }}/.t3/bin/t3 status --json"
+  command: /opt/homebrew/bin/t3 status --json
   register: t3_status
   changed_when: false
   check_mode: no  # read-only probe; must run in --check or the tasks below see a skipped register
   when: t3_cli.stat.exists
 
-- name: Check whether the T3 Code desktop app is running
+- name: Check whether a T3 Code desktop app is running
   command: pgrep -f "/Contents/MacOS/T3 Code"
   register: t3_desktop
   failed_when: false
@@ -36,8 +32,7 @@
     - not (t3_status.stdout | from_json).service.installed
 
 - name: Install the T3 Code background service
-  command: "{{ home_dir }}/.t3/bin/t3 service install"
-  register: t3_install
+  command: /opt/homebrew/bin/t3 service install
   when:
     - t3_cli.stat.exists
     - not (t3_status.stdout | from_json).service.installed
@@ -50,34 +45,3 @@
     - t3_cli.stat.exists
     - not (t3_status.stdout | from_json).service.installed
     - t3_desktop.rc == 0
-
-- name: Configure clients for the installed T3 Code service
-  when:
-    - t3_cli.stat.exists
-    - (t3_status.stdout | from_json).service.installed or t3_install is changed
-  vars:
-    t3_desktop_path: "{{ home_dir }}/.t3/userdata/desktop-settings.json"
-  block:
-    - name: Check for existing T3 desktop preferences
-      stat:
-        path: "{{ t3_desktop_path }}"
-      register: t3_desktop_file
-
-    - name: Read existing T3 desktop preferences
-      slurp:
-        src: "{{ t3_desktop_path }}"
-      register: t3_desktop_raw
-      when: t3_desktop_file.stat.exists
-      no_log: true
-
-    - name: Disable the desktop app's embedded T3 server
-      vars:
-        t3_preferences: >-
-          {{ (t3_desktop_raw.content | b64decode | from_json)
-             if t3_desktop_file.stat.exists else {} }}
-      copy:
-        dest: "{{ t3_desktop_path }}"
-        content: "{{ t3_preferences | combine({'localEnvironmentEnabled': false}) | to_nice_json(indent=2) }}\n"
-        mode: "0600"
-      diff: false
-      when: t3_preferences.get('localEnvironmentEnabled', true) is not sameas false
